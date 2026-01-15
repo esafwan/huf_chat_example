@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import useHufChat from '../../hooks/useHufChat';
 import useHufSocket from '../../hooks/useHufSocket';
+import useToolPoll from '../../hooks/useToolPoll';
 import Sidebar from '../Sidebar';
 import MessageList from './MessageList';
 import MessageInput from './MessageInput';
@@ -15,11 +16,11 @@ const ChatInterface = () => {
         loadConversation,
         currentConversationId,
         isHistoryLoading,
-        setMessages // New export from hook
+        setMessages
     } = useHufChat();
 
     // Bridge Socket Events to Chat State
-    const handleSocketEvent = (event) => {
+    const handleSocketEvent = useCallback((event) => {
         console.log("Processing Tool Event:", event);
 
         if (event.type === 'tool_call_started') {
@@ -40,10 +41,60 @@ const ChatInterface = () => {
                     : msg
             ));
         }
-    };
+    }, [setMessages]);
 
     // Initialize Socket
-    const { status: socketStatus } = useHufSocket(currentConversationId, handleSocketEvent);
+    const { status: socketStatus, lastEvent } = useHufSocket(currentConversationId);
+    
+    // Handle socket events via lastEvent
+    useEffect(() => {
+        if (lastEvent) {
+            handleSocketEvent(lastEvent);
+        }
+    }, [lastEvent, handleSocketEvent]);
+    
+    // Handle new tool calls from polling
+    const handleNewToolCall = useCallback((toolCall) => {
+        console.log('📥 handleNewToolCall received:', toolCall);
+        console.log('📥 Current messages count:', messages.length);
+        
+        setMessages(prev => {
+            console.log('📥 Previous messages:', prev.map(m => ({ id: m.id, role: m.role, tool_call_id: m.tool_call_id })));
+            
+            // Check if tool call already exists
+            const exists = prev.some(msg => 
+                msg.id === toolCall.id || 
+                msg.tool_call_id === toolCall.tool_call_id
+            );
+            
+            console.log('📥 Tool call exists?', exists, 'for ID:', toolCall.id, 'tool_call_id:', toolCall.tool_call_id);
+
+            if (exists) {
+                console.log('🔄 Updating existing tool call');
+                // Update existing tool call
+                return prev.map(msg => {
+                    if (msg.id === toolCall.id || msg.tool_call_id === toolCall.tool_call_id) {
+                        console.log('🔄 Updating message:', msg.id);
+                        return {
+                            ...msg,
+                            status: toolCall.status,
+                            result: toolCall.result,
+                        };
+                    }
+                    return msg;
+                });
+            } else {
+                console.log('➕ Adding new tool call to messages');
+                // Add new tool call
+                const newMessages = [...prev, toolCall];
+                console.log('➕ New messages count:', newMessages.length);
+                return newMessages;
+            }
+        });
+    }, [setMessages, messages.length]);
+
+    // Initialize Tool Polling (polls every 2 seconds)
+    useToolPoll(currentConversationId, messages, handleNewToolCall, 2000);
 
     const bottomRef = useRef(null);
 

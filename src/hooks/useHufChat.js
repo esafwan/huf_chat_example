@@ -97,7 +97,7 @@ const useHufChat = () => {
 
         try {
             const params = new URLSearchParams({
-                fields: JSON.stringify(["name", "content", "is_agent_message", "creation", "tool_name", "tool_status"]),
+                fields: JSON.stringify(["name", "content", "is_agent_message", "creation", "tool_name", "tool_status", "tool_calll"]),
                 filters: JSON.stringify([["conversation", "=", conversationId]]),
                 order_by: "creation asc", // Oldest first for chat view
                 limit_page_length: "100"
@@ -110,7 +110,10 @@ const useHufChat = () => {
 
             if (response.ok) {
                 const data = await response.json();
-                const loadedMessages = (data.data || []).map(msg => ({
+                console.log('📥 Loaded messages:', data.data?.length || 0);
+                
+                // First, map messages without tool results
+                let loadedMessages = (data.data || []).map(msg => ({
                     id: msg.name,
                     role: msg.is_agent_message
                         ? (msg.tool_name ? 'tool_call' : 'agent')
@@ -118,10 +121,68 @@ const useHufChat = () => {
                     content: msg.content,
                     toolName: msg.tool_name,
                     status: msg.tool_status || 'Completed',
-                    result: msg.tool_result,
+                    result: null, // Will be fetched from Agent Tool Call
+                    tool_call_id: msg.tool_calll || msg.name, // Use tool_calll (API typo) if available, fallback to name
                     isStreaming: false
                 }));
+
+                // Fetch tool results for messages that have tool_calll
+                const toolCallIds = loadedMessages
+                    .filter(msg => msg.tool_call_id && msg.role === 'tool_call')
+                    .map(msg => msg.tool_call_id)
+                    .filter((id, index, self) => self.indexOf(id) === index); // Remove duplicates
+
+                if (toolCallIds.length > 0) {
+                    try {
+                        // Fetch Agent Tool Call records
+                        const toolCallParams = new URLSearchParams({
+                            fields: JSON.stringify(["name", "tool_result"]),
+                            filters: JSON.stringify([["name", "in", JSON.stringify(toolCallIds)]]),
+                            limit_page_length: "100"
+                        });
+
+                        const toolCallResponse = await fetch(`${baseUrl}/api/resource/Agent Tool Call?${toolCallParams}`, {
+                            method: 'GET',
+                            headers: getHeaders(),
+                        });
+
+                        if (toolCallResponse.ok) {
+                            const toolCallData = await toolCallResponse.json();
+                            // Create a map of tool_call_id -> tool_result
+                            const toolResultMap = {};
+                            (toolCallData.data || []).forEach(toolCall => {
+                                // Parse tool_result if it's a string
+                                let toolResult = null;
+                                if (toolCall.tool_result) {
+                                    if (typeof toolCall.tool_result === 'string') {
+                                        try {
+                                            toolResult = JSON.parse(toolCall.tool_result);
+                                        } catch {
+                                            toolResult = toolCall.tool_result;
+                                        }
+                                    } else {
+                                        toolResult = toolCall.tool_result;
+                                    }
+                                }
+                                toolResultMap[toolCall.name] = toolResult;
+                            });
+
+                            // Map tool results back to messages
+                            loadedMessages = loadedMessages.map(msg => ({
+                                ...msg,
+                                result: msg.tool_call_id ? toolResultMap[msg.tool_call_id] || null : null
+                            }));
+                        }
+                    } catch (error) {
+                        console.error('Failed to fetch tool results:', error);
+                    }
+                }
+
                 setMessages(loadedMessages);
+            } else {
+                console.error('Failed to load messages:', response.status, response.statusText);
+                const errorText = await response.text().catch(() => '');
+                console.error('Error details:', errorText);
             }
         } catch (error) {
             console.error("Failed to load conversation:", error);
