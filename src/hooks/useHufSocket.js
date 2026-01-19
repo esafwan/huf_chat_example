@@ -1,10 +1,12 @@
 import { useEffect, useState, useRef } from 'react';
 import { io } from 'socket.io-client';
+import { executeTool, toolExists } from '../utils/toolEngine';
 
 const useHufSocket = (conversationId) => {
     const [socket, setSocket] = useState(null);
     const [status, setStatus] = useState('disconnected');
     const [lastEvent, setLastEvent] = useState(null);
+    const socketRef = useRef(null);
 
     useEffect(() => {
         const baseUrl = import.meta.env.DEV ? '' : import.meta.env.VITE_HUF_BASE_URL;
@@ -52,7 +54,44 @@ const useHufSocket = (conversationId) => {
                     setStatus('disconnected');
                 });
 
+                // Listen for frontend_tool_call_initiated event
+                const handleFrontendToolInitiated = async (data) => {
+                    console.log('🔧 Frontend Tool Initiated Event:', data);
+                    
+                    // Execute the tool if it exists in the registry
+                    try {
+                        if (data.tool_name && toolExists(data.tool_name)) {
+                            // Parse tool_args
+                            let toolArgs = {};
+                            if (data.tool_args) {
+                                if (typeof data.tool_args === 'string') {
+                                    try {
+                                        toolArgs = JSON.parse(data.tool_args);
+                                    } catch {
+                                        toolArgs = {};
+                                    }
+                                } else {
+                                    toolArgs = data.tool_args;
+                                }
+                            }
+                            
+                            console.log(`🚀 Executing frontend tool: ${data.tool_name}`, toolArgs);
+                            await executeTool(data.tool_name, toolArgs);
+                        } else {
+                            console.log(`ℹ️ Tool ${data.tool_name || 'unknown'} not found in frontend tools registry`);
+                        }
+                    } catch (error) {
+                        console.error('❌ Error executing frontend tool:', error);
+                    }
+                };
+                
+                socketInstance.on('frontend_tool_call_initiated', handleFrontendToolInitiated);
+
                 setSocket(socketInstance);
+                socketRef.current = socketInstance;
+                
+                // Store handler for cleanup
+                socketInstance._frontendToolHandler = handleFrontendToolInitiated;
 
             } catch (error) {
                 console.error("Socket auth/setup failed:", error);
@@ -63,9 +102,15 @@ const useHufSocket = (conversationId) => {
         connectSocket();
 
         return () => {
-            if (socket) {
+            const currentSocket = socketRef.current || socket;
+            if (currentSocket) {
                 console.log('🛑 Disconnecting socket...');
-                socket.disconnect();
+                // Clean up frontend_tool_call_initiated event listener
+                if (currentSocket._frontendToolHandler) {
+                    currentSocket.off('frontend_tool_call_initiated', currentSocket._frontendToolHandler);
+                }
+                currentSocket.disconnect();
+                socketRef.current = null;
             }
         };
     }, []); // Run once on mount

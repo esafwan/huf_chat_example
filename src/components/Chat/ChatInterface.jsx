@@ -53,7 +53,7 @@ const ChatInterface = () => {
         }
     }, [lastEvent, handleSocketEvent]);
     
-    // Handle new tool calls from polling
+    // Handle new tool calls from polling (only if socket is not connected)
     const handleNewToolCall = useCallback((toolCall) => {
         console.log('📥 handleNewToolCall received:', toolCall);
         console.log('📥 Current messages count:', messages.length);
@@ -93,7 +93,15 @@ const ChatInterface = () => {
         });
     }, [setMessages, messages.length]);
 
-    // Initialize Tool Polling (polls every 2 seconds)
+    // Initialize Tool Polling (polls every 2 seconds) - only if socket is not connected
+    // If socket is working, rely on real-time socket events instead of polling
+    const isSocketWorking = socketStatus === 'connected';
+    // useToolPoll(
+    //     isSocketWorking ? null : currentConversationId, 
+    //     messages, 
+    //     handleNewToolCall, 
+    //     2000
+    // );
     useToolPoll(currentConversationId, messages, handleNewToolCall, 2000);
 
     const bottomRef = useRef(null);

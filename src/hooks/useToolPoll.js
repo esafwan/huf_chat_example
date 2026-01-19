@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react';
+import { executeTool, toolExists } from '../utils/toolEngine';
 
 /**
  * Custom hook to poll for new tool calls in a conversation
@@ -123,6 +124,16 @@ const useToolPoll = (conversationId, messages, onNewToolCall, pollInterval = 200
                     }
                 } else {
                     toolArgs = latestToolCall.tool_args;
+                }
+            }
+
+            // Execute frontend tool if it exists in the registry
+            if (latestToolCall.tool && toolExists(latestToolCall.tool)) {
+                try {
+                    console.log(`🚀 Executing frontend tool: ${latestToolCall.tool}`, toolArgs);
+                    await executeTool(latestToolCall.tool, toolArgs);
+                } catch (error) {
+                    console.error(`❌ Error executing frontend tool ${latestToolCall.tool}:`, error);
                 }
             }
 
